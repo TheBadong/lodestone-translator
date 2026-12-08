@@ -1,0 +1,25 @@
+.lodestone-translator-name {
+  color: inherit;
+  font-size: 14px;
+  margin: 4px 0;
+}
+
+.lodestone-translator-copy {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+}
+
+.lodestone-translator-copy:hover,
+.lodestone-translator-copy:focus-visible {
+  text-decoration: underline;
+}
+
+.lodestone-translator-status:not(:empty) {
+  font-size: 14px;
+  margin-left: 0.5em;
+}

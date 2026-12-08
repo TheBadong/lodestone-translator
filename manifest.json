@@ -1,0 +1,32 @@
+{
+  "manifest_version": 2,
+  "name": "Lodestone Translator",
+  "version": "1.0.0",
+  "description": "Show English and French item names on the Lodestone.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "lodestone-translator@example.com"
+    }
+  },
+  "permissions": [
+    "clipboardWrite",
+    "https://eu.finalfantasyxiv.com/*",
+    "https://na.finalfantasyxiv.com/*",
+    "https://fr.finalfantasyxiv.com/*"
+  ],
+  "background": {
+    "scripts": ["item-name.js", "background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://eu.finalfantasyxiv.com/lodestone/playguide/db/item/*",
+        "https://na.finalfantasyxiv.com/lodestone/playguide/db/item/*",
+        "https://fr.finalfantasyxiv.com/lodestone/playguide/db/item/*"
+      ],
+      "js": ["item-name.js", "content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}
