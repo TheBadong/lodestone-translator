@@ -1,14 +1,20 @@
 "use strict";
 
-browser.runtime.onMessage.addListener((message) => {
+const extensionApi = globalThis.browser ?? globalThis.chrome;
+
+extensionApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.type !== "get-alternate-item-name") {
     return undefined;
   }
 
-  return getAlternateItemName(message);
+  getAlternateItemPage(message).then(
+    (html) => sendResponse({ ok: true, html }),
+    (error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) })
+  );
+  return true;
 });
 
-async function getAlternateItemName({ itemId, language }) {
+async function getAlternateItemPage({ itemId, language }) {
   if (typeof itemId !== "string" || !/^[a-z0-9]+$/i.test(itemId) ||
       (language !== "en" && language !== "fr")) {
     throw new Error("Invalid alternate item request");
@@ -21,12 +27,5 @@ async function getAlternateItemName({ itemId, language }) {
     throw new Error(`Lodestone request failed: HTTP ${response.status}`);
   }
 
-  const html = await response.text();
-  const page = new DOMParser().parseFromString(html, "text/html");
-  const name = getItemName(page.querySelector("h2.db-view__item__text__name"));
-  if (!name) {
-    throw new Error("Lodestone item heading not found");
-  }
-
-  return name;
+  return response.text();
 }

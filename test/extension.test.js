@@ -27,34 +27,26 @@ function headingWithText(html) {
   };
 }
 
-function background({ response, fetchError } = {}) {
+function background({ response, fetchError, apiName = "browser" } = {}) {
   let listener;
   const requests = [];
-  class DOMParser {
-    parseFromString(html, type) {
-      assert.equal(type, "text/html");
-      return {
-        querySelector(selector) {
-          assert.equal(selector, "h2.db-view__item__text__name");
-          if (html === null) return null;
-          return headingWithText(html);
-        }
-      };
-    }
-  }
-  vm.runInNewContext(`${itemNameCode}\n${backgroundCode}`, {
-    browser: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } },
+  vm.runInNewContext(backgroundCode, {
+    [apiName]: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } },
     fetch: async (url, options) => {
       requests.push({ url, options });
       if (fetchError) throw fetchError;
       return response || { ok: true, text: async () => " Grand Champion's Falchion " };
-    },
-    DOMParser
+    }
   });
-  return { listener, requests };
+  function send(message) {
+    return new Promise((resolve) => {
+      assert.equal(listener(message, {}, resolve), true);
+    });
+  }
+  return { listener, requests, send };
 }
 
-async function content({ hostname, pathname, name, originalName = "Original", rejection, clipboardError, hasHeading = true, existing = false }) {
+async function content({ hostname, pathname, name, originalName = "Original", rejection, clipboardError, hasHeading = true, existing = false, apiName = "browser", response }) {
   const requests = [];
   const errors = [];
   const clipboard = [];
@@ -91,10 +83,19 @@ async function content({ hostname, pathname, name, originalName = "Original", re
   vm.runInNewContext(`${itemNameCode}\n${contentCode}`, {
     location: { hostname, pathname },
     document,
-    browser: { runtime: { sendMessage(message) {
+    [apiName]: { runtime: { sendMessage(message) {
       requests.push(message);
-      return rejection ? Promise.reject(rejection) : Promise.resolve(name);
+      return rejection ? Promise.reject(rejection) : Promise.resolve(response ?? { ok: true, html: name });
     } } },
+    DOMParser: class {
+      parseFromString(html, type) {
+        assert.equal(type, "text/html");
+        return { querySelector(selector) {
+          assert.equal(selector, "h2.db-view__item__text__name");
+          return html === "" ? null : headingWithText(html);
+        } };
+      }
+    },
     navigator: { clipboard: { async writeText(text) {
       if (clipboardError) throw clipboardError;
       clipboard.push(text);
@@ -120,33 +121,40 @@ async function content({ hostname, pathname, name, originalName = "Original", re
   return { requests, heading, inserted, errors, clipboard, advanceTime };
 }
 
-test("fetches the alternate page without cookies and extracts its item heading", async () => {
+test("fetches the alternate page without cookies in Firefox and Chrome", async () => {
   for (const [language, host] of [["en", "eu"], ["fr", "fr"]]) {
-    const { listener, requests } = background();
-    const name = await listener({ type: "get-alternate-item-name", itemId: "cf6f923c9ee", language });
-    assert.equal(name, "Grand Champion's Falchion");
-    assert.equal(requests[0].url, `https://${host}.finalfantasyxiv.com/lodestone/playguide/db/item/cf6f923c9ee/`);
-    assert.equal(requests[0].options.credentials, "omit");
-    assert.equal(requests[0].options.redirect, "error");
+    for (const apiName of ["browser", "chrome"]) {
+      const { send, requests } = background({ apiName });
+      const result = await send({ type: "get-alternate-item-name", itemId: "cf6f923c9ee", language });
+      assert.equal(result.ok, true);
+      assert.equal(result.html, " Grand Champion's Falchion ");
+      assert.equal(requests[0].url, `https://${host}.finalfantasyxiv.com/lodestone/playguide/db/item/cf6f923c9ee/`);
+      assert.equal(requests[0].options.credentials, "omit");
+      assert.equal(requests[0].options.redirect, "error");
+    }
   }
 });
 
-test("removes the HQ element from the translated heading", async () => {
-  const { listener } = background({ response: { ok: true, text: async () => " Potion \n\n" } });
-  assert.equal(await listener({ type: "get-alternate-item-name", itemId: "7992765ec34", language: "en" }), "Potion");
+test("parses the alternate heading and removes its HQ element", async () => {
+  const result = await content({
+    hostname: "fr.finalfantasyxiv.com",
+    pathname: "/lodestone/playguide/db/item/7992765ec34/",
+    name: " Potion \n\n",
+    apiName: "chrome"
+  });
+  assert.equal(result.inserted.children[2].textContent, "Potion");
 });
 
-test("rejects invalid requests, failed responses and missing headings", async () => {
+test("reports invalid requests and failed responses", async () => {
   const request = { type: "get-alternate-item-name", itemId: "abc", language: "en" };
   const invalid = background();
   assert.equal(invalid.listener({ type: "other" }), undefined);
-  await assert.rejects(invalid.listener({ ...request, itemId: "../other" }), /Invalid/);
-  await assert.rejects(invalid.listener({ ...request, language: "de" }), /Invalid/);
+  assert.match((await invalid.send({ ...request, itemId: "../other" })).error, /Invalid/);
+  assert.match((await invalid.send({ ...request, language: "de" })).error, /Invalid/);
   assert.equal(invalid.requests.length, 0);
 
-  await assert.rejects(background({ response: { ok: false, status: 404 } }).listener(request), /HTTP 404/);
-  await assert.rejects(background({ response: { ok: true, text: async () => null } }).listener(request), /heading not found/);
-  await assert.rejects(background({ fetchError: new Error("offline") }).listener(request), /offline/);
+  assert.match((await background({ response: { ok: false, status: 404 } }).send(request)).error, /HTTP 404/);
+  assert.match((await background({ fetchError: new Error("offline") }).send(request)).error, /offline/);
 });
 
 test("inserts the alternate name directly after the item heading for each supported region", async () => {
@@ -250,7 +258,12 @@ test("ignores non-item paths, missing headings and existing translations", async
 });
 
 test("does not insert an alternate name and logs failures", async () => {
-  for (const options of [{ rejection: new Error("offline") }, { name: "" }]) {
+  for (const options of [
+    { rejection: new Error("offline") },
+    { response: { ok: false, error: "HTTP 404" } },
+    { response: { ok: true, html: null } },
+    { name: "" }
+  ]) {
     const result = await content({
       hostname: "fr.finalfantasyxiv.com",
       pathname: "/lodestone/playguide/db/item/abc",

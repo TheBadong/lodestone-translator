@@ -13,6 +13,7 @@
 
   const isFrenchPage = location.hostname === "fr.finalfantasyxiv.com";
   const language = isFrenchPage ? "en" : "fr";
+  const extensionApi = globalThis.browser ?? globalThis.chrome;
   const originalName = getItemName(heading);
   if (!originalName) {
     console.error("Lodestone Translator: item heading is empty");
@@ -26,13 +27,21 @@
   setupCopy(originalButton, originalStatus, originalName);
   heading.replaceChildren(originalButton, originalStatus);
 
-  browser.runtime.sendMessage({
+  extensionApi.runtime.sendMessage({
     type: "get-alternate-item-name",
     itemId: match[1],
     language
-  }).then((name) => {
-    if (typeof name !== "string" || !name.trim()) {
-      throw new Error("Invalid alternate item name");
+  }).then((response) => {
+    if (!response || !response.ok) {
+      throw new Error(response?.error || "Invalid alternate item response");
+    }
+    if (typeof response.html !== "string") {
+      throw new Error("Invalid alternate item response");
+    }
+    const page = new DOMParser().parseFromString(response.html, "text/html");
+    const name = getItemName(page.querySelector("h2.db-view__item__text__name"));
+    if (!name) {
+      throw new Error("Lodestone item heading not found");
     }
     if (!heading.isConnected || document.getElementById("lodestone-translator-name")) {
       return;
